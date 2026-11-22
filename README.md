@@ -5,7 +5,7 @@ Unified sync job for [Actual Budget](https://actualbudget.org/) that:
 2. Imports transactions from Trading212 (`actual-t212`), tracking `lastSync` in `data/state.json`
 3. Triggers Actual's built-in bank sync (`runBankSync()`) for linked bank accounts
 4. Syncs the budget with the Actual server
-5. Counts uncategorized transactions across open, on-budget accounts (excluding transfers and split parents) and reports the summary to [ntfy](https://ntfy.sh/)
+5. Counts uncategorized transactions across open, on-budget accounts (excluding transfers and split parents) and reports the summary to [umsg](https://github.com/itsbekas/umsg)
 
 ## Development
 

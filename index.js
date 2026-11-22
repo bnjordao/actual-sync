@@ -1,11 +1,15 @@
 import fs from "fs";
 import actualClient from "@actual-app/api";
-import { getTransactions as getEdenredTransactions } from "actual-edenred";
+import {
+    getTransactions as getEdenredTransactions,
+    submit2faCode as submitEdenred2faCode,
+    triggerAuth as triggerEdenredAuth
+} from "actual-edenred";
 import { getTransactions as getT212Transactions } from "actual-t212";
 import dayjs from "dayjs";
 import { getConfig } from "./config.js";
-import { sendNtfyNotification } from "./ntfy.js";
 import { loadState, saveState } from "./state.js";
+import { sendUmsgNotification, subscribeUmsgTopic } from "./umsg.js";
 
 function logImportResult(label, result) {
     console.log(`  ${label}: added ${result.added.length}, updated ${result.updated.length}`);
@@ -46,15 +50,73 @@ async function countUncategorizedTransactions() {
     return total;
 }
 
-async function syncEdenred(config) {
-    console.log("Fetching Edenred transactions...");
-    const { cards } = await getEdenredTransactions({
-        token: config.edenred.token,
-        cards: config.edenred.cards
+function isEdenredAuthError(error) {
+    return error?.status === 401 || error?.status === 403 || /HTTP (401|403)/.test(error?.message || "");
+}
+
+async function authenticateEdenred(config, state) {
+    if (!config.edenred.email || !config.edenred.password) {
+        throw new Error("Edenred token is missing or expired, and EDENRED_EMAIL / EDENRED_PASSWORD are not set.");
+    }
+    if (!config.umsg.url) {
+        throw new Error("Edenred 2FA requires UMSG_URL to listen for the OTP code.");
+    }
+
+    // Subscribe before triggering auth so fast email delivery cannot race ahead of the listener.
+    const sub = await subscribeUmsgTopic({
+        url: config.umsg.url,
+        topic: config.edenred.otpTopic,
+        token: config.umsg.token,
+        timeoutMs: config.edenred.otpTimeoutMs
     });
 
+    try {
+        console.log("Triggering Edenred authentication...");
+        const challengeId = await triggerEdenredAuth({
+            email: config.edenred.email,
+            password: config.edenred.password
+        });
+
+        console.log(`Waiting for Edenred 2FA code on umsg topic "${config.edenred.otpTopic}"...`);
+        const code = await sub.nextMessage;
+        const token = await submitEdenred2faCode({
+            email: config.edenred.email,
+            password: config.edenred.password,
+            challengeId,
+            code
+        });
+
+        state.edenred.token = token;
+        saveState(config.actual.dataDir, state);
+        return token;
+    } finally {
+        sub.close();
+    }
+}
+
+async function syncEdenred(config, state) {
+    console.log("Fetching Edenred transactions...");
+    let token = state.edenred.token || config.edenred.token;
+    let data;
+
+    if (token) {
+        try {
+            data = await getEdenredTransactions({ token, cards: config.edenred.cards });
+        } catch (error) {
+            if (!isEdenredAuthError(error)) {
+                throw error;
+            }
+            console.warn("Edenred token expired; re-authenticating...");
+            token = await authenticateEdenred(config, state);
+            data = await getEdenredTransactions({ token, cards: config.edenred.cards });
+        }
+    } else {
+        token = await authenticateEdenred(config, state);
+        data = await getEdenredTransactions({ token, cards: config.edenred.cards });
+    }
+
     let added = 0;
-    for (const card of cards) {
+    for (const card of data.cards) {
         const result = await actualClient.importTransactions(card.actualAccountId, card.transactions);
         logImportResult(card.cardName, result);
         added += result.added.length;
@@ -118,7 +180,7 @@ async function run() {
 
         if (config.edenred.enabled) {
             try {
-                const added = await syncEdenred(config);
+                const added = await syncEdenred(config, state);
                 summaryLines.push(`Edenred: +${added} new`);
             } catch (error) {
                 const msg = `Edenred: ${error.message || error}`;
@@ -173,28 +235,26 @@ async function run() {
             ? `Actual Sync: ${uncategorizedCount} uncategorized (with errors)`
             : `Actual Sync: ${uncategorizedCount} uncategorized`;
 
-        await sendNtfyNotification({
-            url: config.ntfy.url,
-            topic: config.ntfy.topic,
-            token: config.ntfy.token,
+        await sendUmsgNotification({
+            url: config.umsg.url,
+            topic: config.umsg.topic,
+            token: config.umsg.token,
             title,
             message: messageParts.join("\n"),
-            priority: hasErrors ? "high" : uncategorizedCount > 0 ? "default" : "low",
-            tags: hasErrors ? ["warning"] : uncategorizedCount > 0 ? ["moneybag"] : ["white_check_mark"]
+            priority: hasErrors ? "high" : uncategorizedCount > 0 ? "default" : "low"
         });
 
         console.log(`\nSync finished at ${new Date().toISOString()} (${errors.length} error(s)).`);
         return errors.length === 0;
     } catch (error) {
         console.error("Fatal error during sync:", error.message || error);
-        await sendNtfyNotification({
-            url: config.ntfy.url,
-            topic: config.ntfy.topic,
-            token: config.ntfy.token,
+        await sendUmsgNotification({
+            url: config.umsg.url,
+            topic: config.umsg.topic,
+            token: config.umsg.token,
             title: "Actual Sync failed",
             message: `Fatal error: ${error.message || error}`,
-            priority: "high",
-            tags: ["rotating_light"]
+            priority: "high"
         });
         return false;
     } finally {

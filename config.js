@@ -16,6 +16,10 @@ export function getConfig() {
     }
 
     const t212AccountId = process.env.T212_ACTUAL_ACCOUNT_ID || process.env.ACTUAL_ACCOUNT_T212 || null;
+    const hasEdenredAuth = Boolean(
+        process.env.EDENRED_TOKEN ||
+        (process.env.EDENRED_EMAIL && process.env.EDENRED_PASSWORD)
+    );
 
     return {
         actual: {
@@ -26,8 +30,12 @@ export function getConfig() {
             runBankSync: process.env.ACTUAL_RUN_BANK_SYNC !== "false" && process.env.ACTUAL_RUN_BANK_SYNC !== "0"
         },
         edenred: {
-            enabled: Boolean(process.env.EDENRED_TOKEN && edenredCards.length > 0),
+            enabled: Boolean(hasEdenredAuth && edenredCards.length > 0),
             token: process.env.EDENRED_TOKEN || null,
+            email: process.env.EDENRED_EMAIL || null,
+            password: process.env.EDENRED_PASSWORD || null,
+            otpTopic: process.env.UMSG_EDENRED_OTP_TOPIC || "edenred-otp",
+            otpTimeoutMs: Number(process.env.EDENRED_OTP_TIMEOUT_MS || 300_000),
             cards: edenredCards
         },
         t212: {
@@ -36,10 +44,10 @@ export function getConfig() {
             accountId: t212AccountId,
             initialFromDate: process.env.T212_INITIAL_FROM_DATE || null
         },
-        ntfy: {
-            url: process.env.NTFY_URL || null,
-            topic: process.env.NTFY_TOPIC || null,
-            token: process.env.NTFY_TOKEN || null
+        umsg: {
+            url: process.env.UMSG_URL || null,
+            topic: process.env.UMSG_TOPIC || null,
+            token: process.env.UMSG_TOKEN || null
         }
     };
 }

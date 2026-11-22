@@ -8,6 +8,9 @@ function statePath(dataDir) {
 const EMPTY_STATE = {
     t212: {
         lastSync: null
+    },
+    edenred: {
+        token: null
     }
 };
 
@@ -23,6 +26,10 @@ export function loadState(dataDir) {
             t212: {
                 ...EMPTY_STATE.t212,
                 ...(parsed.t212 || {})
+            },
+            edenred: {
+                ...EMPTY_STATE.edenred,
+                ...(parsed.edenred || {})
             }
         };
     } catch (error) {
