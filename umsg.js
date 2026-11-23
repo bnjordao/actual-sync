@@ -1,15 +1,3 @@
-function truncateUtf8(str, maxBytes) {
-    const buf = Buffer.from(str, "utf8");
-    if (buf.length <= maxBytes) {
-        return str;
-    }
-    let end = maxBytes;
-    while (end > 0 && (buf[end] & 0xc0) === 0x80) {
-        end--;
-    }
-    return buf.subarray(0, end).toString("utf8");
-}
-
 export async function subscribeUmsgTopic({ url, topic, token, timeoutMs = 300_000 }) {
     if (!url || !topic) {
         throw new Error("umsg URL and topic are required to subscribe.");
@@ -81,41 +69,4 @@ export async function subscribeUmsgTopic({ url, topic, token, timeoutMs = 300_00
     })();
 
     return { nextMessage, close };
-}
-
-export async function sendUmsgNotification({ url, topic, token, title, message, priority = "default" }) {
-    if (!url || !topic) {
-        console.log("umsg is not configured (UMSG_URL / UMSG_TOPIC missing); skipping notification.");
-        return false;
-    }
-
-    const endpoint = `${url.replace(/\/+$/, "")}/${encodeURIComponent(topic)}`;
-    const headers = {
-        "Title": truncateUtf8(title, 64),
-        "Priority": priority
-    };
-
-    if (token) {
-        headers["Authorization"] = `Bearer ${token}`;
-    }
-
-    try {
-        const response = await fetch(endpoint, {
-            method: "POST",
-            headers,
-            body: truncateUtf8(message, 128)
-        });
-
-        if (!response.ok) {
-            const body = await response.text().catch(() => "");
-            console.error(`umsg notification failed (${response.status} ${response.statusText}): ${body}`);
-            return false;
-        }
-
-        console.log(`umsg notification sent to ${endpoint}.`);
-        return true;
-    } catch (error) {
-        console.error("Failed to send umsg notification:", error.message || error);
-        return false;
-    }
 }

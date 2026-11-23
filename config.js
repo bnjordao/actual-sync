@@ -46,7 +46,6 @@ export function getConfig() {
         },
         umsg: {
             url: process.env.UMSG_URL || null,
-            topic: process.env.UMSG_TOPIC || null,
             token: process.env.UMSG_TOKEN || null
         }
     };

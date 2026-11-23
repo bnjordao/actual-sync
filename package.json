@@ -1,7 +1,7 @@
 {
   "name": "actual-sync",
   "version": "1.0.0",
-  "description": "Unified Actual Budget sync orchestrator for Edenred, Trading212, and bank accounts with ntfy reporting.",
+  "description": "Unified Actual Budget sync orchestrator for Edenred, Trading212, and bank accounts.",
   "type": "module",
   "main": "index.js",
   "scripts": {

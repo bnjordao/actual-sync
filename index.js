@@ -9,7 +9,11 @@ import { getTransactions as getT212Transactions } from "actual-t212";
 import dayjs from "dayjs";
 import { getConfig } from "./config.js";
 import { loadState, saveState } from "./state.js";
-import { sendUmsgNotification, subscribeUmsgTopic } from "./umsg.js";
+import { subscribeUmsgTopic } from "./umsg.js";
+
+// Keep stdout strictly for the final JSON summary; send all logs to stderr.
+console.log = console.error;
+console.info = console.error;
 
 function logImportResult(label, result) {
     console.log(`  ${label}: added ${result.added.length}, updated ${result.updated.length}`);
@@ -152,9 +156,22 @@ async function run() {
     console.log(`\n=== Actual Sync started at ${new Date().toISOString()} ===\n`);
     const config = getConfig();
 
+    const summary = {
+        ok: false,
+        uncategorized: null,
+        sources: {
+            edenred: { enabled: config.edenred.enabled, added: null, error: null },
+            t212: { enabled: config.t212.enabled, added: null, error: null },
+            bankSync: { enabled: config.actual.runBankSync, ok: null, error: null }
+        },
+        fatalError: null
+    };
+
     if (!config.actual.serverURL || !config.actual.password || !config.actual.budgetId) {
-        console.error("Missing Actual Budget configuration (ACTUAL_SERVER_URL, ACTUAL_PASSWORD, ACTUAL_BUDGET_ID).");
-        return false;
+        const msg = "Missing Actual Budget configuration (ACTUAL_SERVER_URL, ACTUAL_PASSWORD, ACTUAL_BUDGET_ID).";
+        console.error(msg);
+        summary.fatalError = msg;
+        return summary;
     }
 
     if (!fs.existsSync(config.actual.dataDir)) {
@@ -162,8 +179,7 @@ async function run() {
     }
 
     const state = loadState(config.actual.dataDir);
-    const errors = [];
-    const summaryLines = [];
+    let errorCount = 0;
     let actualInitialized = false;
 
     try {
@@ -180,12 +196,12 @@ async function run() {
 
         if (config.edenred.enabled) {
             try {
-                const added = await syncEdenred(config, state);
-                summaryLines.push(`Edenred: +${added} new`);
+                summary.sources.edenred.added = await syncEdenred(config, state);
             } catch (error) {
-                const msg = `Edenred: ${error.message || error}`;
-                console.error(`Error syncing ${msg}`);
-                errors.push(msg);
+                const msg = error.message || String(error);
+                console.error(`Error syncing Edenred: ${msg}`);
+                summary.sources.edenred.error = msg;
+                errorCount++;
             }
         } else {
             console.log("Edenred not configured; skipping.");
@@ -193,12 +209,12 @@ async function run() {
 
         if (config.t212.enabled) {
             try {
-                const added = await syncTrading212(config, state);
-                summaryLines.push(`Trading212: +${added} new`);
+                summary.sources.t212.added = await syncTrading212(config, state);
             } catch (error) {
-                const msg = `Trading212: ${error.message || error}`;
-                console.error(`Error syncing ${msg}`);
-                errors.push(msg);
+                const msg = error.message || String(error);
+                console.error(`Error syncing Trading212: ${msg}`);
+                summary.sources.t212.error = msg;
+                errorCount++;
             }
         } else {
             console.log("Trading212 not configured; skipping.");
@@ -208,55 +224,30 @@ async function run() {
             try {
                 console.log("Running Actual bank sync for linked accounts...");
                 await actualClient.runBankSync();
-                summaryLines.push("Bank sync: ok");
+                summary.sources.bankSync.ok = true;
             } catch (error) {
-                const msg = `Bank sync: ${error.message || error}`;
-                console.error(`Error during ${msg}`);
-                errors.push(msg);
+                const msg = error.message || String(error);
+                console.error(`Error during Bank sync: ${msg}`);
+                summary.sources.bankSync.ok = false;
+                summary.sources.bankSync.error = msg;
+                errorCount++;
             }
         }
 
         console.log("Syncing budget changes with Actual server...");
         await actualClient.sync();
 
-        const uncategorizedCount = await countUncategorizedTransactions();
-        console.log(`Uncategorized transactions (open on-budget accounts): ${uncategorizedCount}`);
+        summary.uncategorized = await countUncategorizedTransactions();
+        console.log(`Uncategorized transactions (open on-budget accounts): ${summary.uncategorized}`);
 
-        const messageParts = [
-            `Uncategorized transactions: ${uncategorizedCount}`,
-            ...summaryLines
-        ];
-        if (errors.length > 0) {
-            messageParts.push("", "Errors:", ...errors.map(e => `- ${e}`));
-        }
-
-        const hasErrors = errors.length > 0;
-        const title = hasErrors
-            ? `Actual Sync: ${uncategorizedCount} uncategorized (with errors)`
-            : `Actual Sync: ${uncategorizedCount} uncategorized`;
-
-        await sendUmsgNotification({
-            url: config.umsg.url,
-            topic: config.umsg.topic,
-            token: config.umsg.token,
-            title,
-            message: messageParts.join("\n"),
-            priority: hasErrors ? "high" : uncategorizedCount > 0 ? "default" : "low"
-        });
-
-        console.log(`\nSync finished at ${new Date().toISOString()} (${errors.length} error(s)).`);
-        return errors.length === 0;
+        summary.ok = errorCount === 0;
+        console.log(`\nSync finished at ${new Date().toISOString()} (${errorCount} error(s)).`);
+        return summary;
     } catch (error) {
-        console.error("Fatal error during sync:", error.message || error);
-        await sendUmsgNotification({
-            url: config.umsg.url,
-            topic: config.umsg.topic,
-            token: config.umsg.token,
-            title: "Actual Sync failed",
-            message: `Fatal error: ${error.message || error}`,
-            priority: "high"
-        });
-        return false;
+        const msg = error.message || String(error);
+        console.error("Fatal error during sync:", msg);
+        summary.fatalError = msg;
+        return summary;
     } finally {
         if (actualInitialized) {
             try {
@@ -268,5 +259,6 @@ async function run() {
     }
 }
 
-const ok = await run();
-process.exit(ok ? 0 : 1);
+const summary = await run();
+process.stdout.write(JSON.stringify(summary) + "\n");
+process.exit(summary.ok ? 0 : 1);
