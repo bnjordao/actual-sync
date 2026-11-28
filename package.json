@@ -9,8 +9,8 @@
   },
   "dependencies": {
     "@actual-app/api": "^26.7.0",
-    "actual-edenred": "git+https://github.com/itsbekas/actual-edenred.git",
-    "actual-t212": "git+https://github.com/itsbekas/actual-t212.git",
+    "actual-edenred": "git+https://github.com/bnjordao/actual-edenred.git",
+    "actual-t212": "git+https://github.com/bnjordao/actual-t212.git",
     "dayjs": "^1.11.18"
   }
 }
