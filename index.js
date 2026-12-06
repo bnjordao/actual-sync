@@ -129,10 +129,11 @@ async function syncEdenred(config, state) {
 }
 
 async function syncTrading212(config, state) {
-    const fromDate =
-        state.t212.lastSync ||
-        config.t212.initialFromDate ||
-        dayjs().subtract(30, "day").toISOString();
+    const lookbackDays = config.t212.lookbackDays;
+    const fromDate = state.t212.lastSync
+        ? dayjs(state.t212.lastSync).subtract(lookbackDays, "day").toISOString()
+        : config.t212.initialFromDate ||
+          dayjs().subtract(Math.max(30, lookbackDays), "day").toISOString();
     const toDate = new Date().toISOString();
 
     console.log(`Fetching Trading212 transactions (${fromDate} -> ${toDate})...`);
